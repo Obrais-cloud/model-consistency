@@ -197,90 +197,148 @@ def extract_user_name(user_content):
     return "[USER_NAME]"
 
 
-def extract_handle_and_id(user_content):
+def extract_handle_and_id(user_content, agents_content="", memory_content=""):
     """
-    Extract social handle and user ID from user content.
+    Extract social handle and user ID from workspace files.
+    Searches USER.md, AGENTS.md, MEMORY.md in priority order.
     Tries Telegram, Discord, Slack, Email, generic handle patterns.
+    Also searches for patterns like @username or (id: NNNNN).
     """
-    handle = "[HANDLE]"
-    user_id = "[ID]"
+    handle = None
+    user_id = None
 
-    # Telegram: **Telegram:** @handle (id: 123) or **Telegram:** @handle
-    tg = re.search(
-        r"\*\*Telegram:\*\*\s*(@[\w.]+)(?:[^\n]*?\bid:\s*(\d+))?",
-        user_content,
-    )
-    if tg:
-        h, safe = sanitize(tg.group(1), MAX_NAME_LEN)
-        handle = h if safe and h else "[HANDLE]"
-        if tg.group(2):
-            uid, safe2 = sanitize(tg.group(2), 20)
-            user_id = uid if safe2 and uid else "[ID]"
-        vlog(f"  handle: Telegram → '{handle}', id → '{user_id}'")
-        return handle, user_id
+    all_sources = [
+        (user_content, "USER.md"),
+        (agents_content, "AGENTS.md"),
+        (memory_content, "MEMORY.md"),
+    ]
 
-    # Also try **Telegram:** @handle (id: 123) with id on same line
-    tg2 = re.search(
-        r"\*\*Telegram:\*\*\s*([^\n]*?(\d{6,}))",
-        user_content,
-    )
-    if tg2:
-        line = tg2.group(1)
-        # Extract @handle
-        hm = re.search(r"(@[\w.]+)", line)
-        if hm:
-            h, safe = sanitize(hm.group(1), MAX_NAME_LEN)
-            handle = h if safe and h else "[HANDLE]"
-        # Extract numeric id
-        idm = re.search(r"(\d{6,})", line)
-        if idm:
-            uid, safe2 = sanitize(idm.group(1), 20)
-            user_id = uid if safe2 and uid else "[ID]"
-        vlog(f"  handle: Telegram (broad) → '{handle}', id → '{user_id}'")
-        return handle, user_id
+    for content, source in all_sources:
+        if not content:
+            continue
 
-    # Discord: **Discord:** @handle#1234 or handle
-    dc = re.search(r"\*\*Discord:\*\*\s*(@?[\w.#]+)", user_content)
-    if dc:
-        h, safe = sanitize(dc.group(1), MAX_NAME_LEN)
-        handle = h if safe and h else "[HANDLE]"
-        vlog(f"  handle: Discord → '{handle}'")
-        return handle, user_id
+        # Telegram: **Telegram:** @handle (id: 123) or **Telegram:** @handle
+        tg = re.search(
+            r"\*\*Telegram:\*\*\s*(@[\w.]+)(?:[^\n]*?\bid:\s*(\d+))?",
+            content,
+        )
+        if tg and handle is None:
+            h, safe = sanitize(tg.group(1), MAX_NAME_LEN)
+            if safe and h:
+                handle = h
+                if tg.group(2):
+                    uid, safe2 = sanitize(tg.group(2), 20)
+                    if safe2 and uid:
+                        user_id = uid
+                vlog(f"  handle: Telegram in {source} → '{handle}', id → '{user_id}'")
+                if handle and user_id:
+                    return handle, user_id
+                # Keep looking for ID if we only got handle
 
-    # Slack: **Slack:** @handle
-    sl = re.search(r"\*\*Slack:\*\*\s*(@[\w.]+)", user_content)
-    if sl:
-        h, safe = sanitize(sl.group(1), MAX_NAME_LEN)
-        handle = h if safe and h else "[HANDLE]"
-        vlog(f"  handle: Slack → '{handle}'")
-        return handle, user_id
+        # Also try **Telegram:** @handle (id: 123) with id on same line
+        if handle is None:
+            tg2 = re.search(
+                r"\*\*Telegram:\*\*\s*([^\n]*?(\d{6,}))",
+                content,
+            )
+            if tg2:
+                line = tg2.group(1)
+                # Extract @handle
+                hm = re.search(r"(@[\w.]+)", line)
+                if hm:
+                    h, safe = sanitize(hm.group(1), MAX_NAME_LEN)
+                    if safe and h:
+                        handle = h
+                # Extract numeric id
+                idm = re.search(r"(\d{6,})", line)
+                if idm:
+                    uid, safe2 = sanitize(idm.group(1), 20)
+                    if safe2 and uid:
+                        user_id = uid
+                if handle:
+                    vlog(f"  handle: Telegram (broad) in {source} → '{handle}', id → '{user_id}'")
+                    if handle and user_id:
+                        return handle, user_id
 
-    # Email: **Email:** user@example.com → use username part
-    em = re.search(r"\*\*Email:\*\*\s*([\w.+\-]+@[\w.\-]+)", user_content)
-    if em:
-        email = em.group(1)
-        username = email.split("@")[0]
-        h, safe = sanitize(username, MAX_NAME_LEN)
-        handle = h if safe and h else "[HANDLE]"
-        vlog(f"  handle: Email → '{handle}'")
-        return handle, user_id
+        # Discord: **Discord:** @handle#1234 or handle
+        if handle is None:
+            dc = re.search(r"\*\*Discord:\*\*\s*(@?[\w.#]+)", content)
+            if dc:
+                h, safe = sanitize(dc.group(1), MAX_NAME_LEN)
+                if safe and h:
+                    handle = h
+                    vlog(f"  handle: Discord in {source} → '{handle}'")
 
-    # Generic: **Username:** X or **Handle:** X
-    gn = re.search(r"\*\*(?:Username|Handle|User):\*\*\s*([@\w.]+)", user_content)
-    if gn:
-        h, safe = sanitize(gn.group(1), MAX_NAME_LEN)
-        handle = h if safe and h else "[HANDLE]"
-        vlog(f"  handle: generic field → '{handle}'")
-        return handle, user_id
+        # Slack: **Slack:** @handle
+        if handle is None:
+            sl = re.search(r"\*\*Slack:\*\*\s*(@[\w.]+)", content)
+            if sl:
+                h, safe = sanitize(sl.group(1), MAX_NAME_LEN)
+                if safe and h:
+                    handle = h
+                    vlog(f"  handle: Slack in {source} → '{handle}'")
 
-    vlog("  handle: no match found")
-    return handle, user_id
+        # Generic: **Username:** X or **Handle:** X
+        if handle is None:
+            gn = re.search(r"\*\*(?:Username|Handle|User):\*\*\s*([@\w.]+)", content)
+            if gn:
+                h, safe = sanitize(gn.group(1), MAX_NAME_LEN)
+                if safe and h:
+                    handle = h
+                    vlog(f"  handle: generic field in {source} → '{handle}'")
+
+        # Scan for @username patterns near "user" or "human" context
+        if handle is None:
+            at_match = re.search(
+                r"(?:[Uu]ser|[Hh]uman|[Oo]wner|[Bb]rais|[Uu]suario).*?(@[\w.]{2,})",
+                content,
+            )
+            if at_match:
+                h, safe = sanitize(at_match.group(1), MAX_NAME_LEN)
+                if safe and h:
+                    handle = h
+                    vlog(f"  handle: @username scan in {source} → '{handle}'")
+
+        # Scan for (id: NNNNN) or just a large numeric ID near username
+        if user_id is None:
+            id_match = re.search(r"\(id:\s*(\d{6,})\)", content)
+            if id_match:
+                uid, safe2 = sanitize(id_match.group(1), 20)
+                if safe2 and uid:
+                    user_id = uid
+                    vlog(f"  user_id: (id: NNNNN) in {source} → '{user_id}'")
+
+        # Plain numeric id pattern: "id 1382220688" or "id: 1382220688"
+        if user_id is None:
+            id_plain = re.search(r"\bid[:\s]+(\d{6,})\b", content)
+            if id_plain:
+                uid, safe2 = sanitize(id_plain.group(1), 20)
+                if safe2 and uid:
+                    user_id = uid
+                    vlog(f"  user_id: plain id in {source} → '{user_id}'")
+
+    # Email fallback for handle (search all sources)
+    if handle is None:
+        for content, source in all_sources:
+            if not content:
+                continue
+            em = re.search(r"\*\*Email:\*\*\s*([\w.+\-]+@[\w.\-]+)", content)
+            if em:
+                email = em.group(1)
+                username = email.split("@")[0]
+                h, safe = sanitize(username, MAX_NAME_LEN)
+                if safe and h:
+                    handle = h
+                    vlog(f"  handle: Email in {source} → '{handle}'")
+                    break
+
+    return (handle or "[HANDLE]"), (user_id or "[ID]")
 
 
-def extract_language(user_content, soul_content, agents_content):
+def extract_language(user_content, soul_content, agents_content, memory_content=""):
     """
     Extract language preference. Tries multiple field name variants
-    across multiple files.
+    across multiple files. Also detects language mentions in context.
     """
     # Field name patterns (case-insensitive) in order of preference
     field_pats = [
@@ -293,12 +351,14 @@ def extract_language(user_content, soul_content, agents_content):
         r"\*\*Lingua:\*\*\s*([^\n]+)",          # Italian
         r"(?m)^[Ll]anguage:\s*([^\n]+)",        # Plain text
         r"(?m)^[Ii]dioma:\s*([^\n]+)",          # Plain text ES
+        r"[Ll]anguage[:\s]+([A-Za-z/,\s]{3,40}?)(?:\.|,|\n|$)",  # Inline mention
     ]
 
     for content, source in [
         (user_content, "USER.md"),
         (agents_content, "AGENTS.md"),
         (soul_content, "SOUL.md"),
+        (memory_content, "MEMORY.md"),
     ]:
         if not content:
             continue
@@ -318,6 +378,39 @@ def extract_language(user_content, soul_content, agents_content):
                 if safe and val:
                     vlog(f"  language: '{pat}' in {source} → '{val}'")
                     return val
+
+    # Broader scan: look for language mentions in AGENTS.md context
+    # e.g. "Spanish/Gallego with Brais" or "respond in X" or "Language: Spanish"
+    lang_candidates = [
+        r"(?:primary|main|default).*?(?:language|lang)[^:]*?:?\s*([A-Za-z]+(?:/[A-Za-z]+)?)",
+        r"respond\s+in\s+([A-Za-z]+(?:\s+(?:and|or|/)\s+[A-Za-z]+)?)",
+        r"\*\*Language:\*\*\s*([A-Za-z/,\s]+?)(?:\n|$)",
+        r"[Ll]anguage[:\s]+([A-Za-z]+(?:/[A-Za-z]+)?)",
+    ]
+
+    # Also look for known language words in context like "Spanish (primary)"
+    # by scanning AGENTS.md identity section
+    for content, source in [(agents_content, "AGENTS.md"), (soul_content, "SOUL.md")]:
+        if not content:
+            continue
+        for pat in lang_candidates:
+            m = re.search(pat, content, re.IGNORECASE)
+            if m:
+                val = m.group(1).strip()
+                # Sanity check: known language name
+                known_langs = [
+                    "Spanish", "English", "French", "German", "Portuguese",
+                    "Italian", "Japanese", "Chinese", "Korean", "Arabic",
+                    "Russian", "Dutch", "Polish", "Swedish", "Norwegian",
+                    "Gallego", "Catalan", "Basque", "Hindi", "Turkish",
+                ]
+                for lang in known_langs:
+                    if lang.lower() in val.lower():
+                        clean, safe = sanitize(val, MAX_LANGUAGE_LEN)
+                        if safe and clean:
+                            vlog(f"  language: contextual scan in {source} → '{clean}'")
+                            return clean
+                        break
 
     vlog("  language: no match found")
     return "[LANGUAGE]"
@@ -368,6 +461,8 @@ def extract_personality(soul_content, agents_content):
     Extract personality description.
     Reads ALL lines after a Personality/Character/Tone/Style header
     until the next header. Also checks YAML frontmatter.
+    Multi-line results joined with '. ' (more natural than '|').
+    Caps at MAX_PERSONALITY_LEN characters.
     """
     # Try YAML frontmatter
     for content, source in [(soul_content, "SOUL.md"), (agents_content, "AGENTS.md")]:
@@ -406,7 +501,8 @@ def extract_personality(soul_content, agents_content):
                         line = re.sub(r"^[-*+]\s*", "", line)
                         if line:
                             lines.append(line)
-                combined = " | ".join(lines) if len(lines) > 1 else (lines[0] if lines else "")
+                # Join with '. ' for natural reading (not '|')
+                combined = ". ".join(lines) if len(lines) > 1 else (lines[0] if lines else "")
                 val, safe = sanitize(combined, MAX_PERSONALITY_LEN)
                 if safe and val:
                     vlog(f"  personality: section '{pat}' in {source} → '{val}'")
@@ -416,26 +512,54 @@ def extract_personality(soul_content, agents_content):
     return "friendly, direct, proactive"
 
 
-def extract_identity(soul_content, identity_content, user_content, agents_content=""):
+def extract_identity(soul_content, identity_content, user_content, agents_content="", memory_content=""):
     """Extract agent name, user info, language, timezone, personality."""
     identity = {}
 
     identity["agent_name"] = extract_agent_name(soul_content, identity_content, agents_content)
     identity["user_name"] = extract_user_name(user_content)
-    identity["handle"], identity["user_id"] = extract_handle_and_id(user_content)
-    identity["language"] = extract_language(user_content, soul_content, agents_content)
+    identity["handle"], identity["user_id"] = extract_handle_and_id(
+        user_content, agents_content, memory_content
+    )
+    identity["language"] = extract_language(user_content, soul_content, agents_content, memory_content)
     identity["timezone"] = extract_timezone(user_content, soul_content, agents_content)
     identity["personality"] = extract_personality(soul_content, agents_content)
 
     return identity
 
 
-def extract_scripts(agents_content):
+def scan_script_dirs(workspace):
     """
-    Find script references in AGENTS.md.
-    Matches backtick and plain-text references to executable files
-    across scripts/, bin/, tools/, src/, or bare paths.
-    Extensions: .py .sh .js .ts .mjs .rb .go .bash
+    Scan scripts/, bin/, tools/ directories for executable files.
+    Returns list of relative paths like 'scripts/foo.py'.
+    """
+    SCRIPT_DIRS = ["scripts", "bin", "tools"]
+    SCRIPT_EXTS = {".py", ".sh", ".js", ".ts", ".mjs", ".rb", ".go", ".bash"}
+    found = []
+
+    for d in SCRIPT_DIRS:
+        dir_path = os.path.join(workspace, d)
+        if not os.path.isdir(dir_path):
+            continue
+        try:
+            for fname in sorted(os.listdir(dir_path)):
+                ext = os.path.splitext(fname)[1].lower()
+                if ext in SCRIPT_EXTS:
+                    rel_path = f"{d}/{fname}"
+                    found.append(rel_path)
+                    vlog(f"  script scan: found {rel_path}")
+        except OSError:
+            vlog(f"  script scan: could not read {dir_path}")
+
+    return found
+
+
+def extract_scripts(agents_content, workspace=None):
+    """
+    Find script references in AGENTS.md AND scan actual directories.
+    Merges both sources (dedup by basename, prefer path-qualified versions).
+    - AGENTS.md references: detect task context from surrounding text
+    - Directory scan: mark as [auto-detected]
     """
     EXT = r"(?:py|sh|js|ts|mjs|rb|go|bash)"
     DIR = r"(?:scripts|bin|tools|src)"
@@ -451,8 +575,8 @@ def extract_scripts(agents_content):
         rf"\b([\w.\-]+\.{EXT})\b",
     ]
 
-    scripts = []
     seen_basenames = {}  # basename → full path (prefer longer/path-prefixed)
+    referenced = []
 
     for pat in patterns:
         for m in re.finditer(pat, agents_content):
@@ -465,7 +589,7 @@ def extract_scripts(agents_content):
                 if len(s) > len(seen_basenames[basename]):
                     seen_basenames[basename] = s
 
-    # Preserve insertion order: iterate patterns again, collect in order
+    # Collect in insertion order
     seen = set()
     for pat in patterns:
         for m in re.finditer(pat, agents_content):
@@ -474,18 +598,70 @@ def extract_scripts(agents_content):
             canonical = seen_basenames[basename]
             if canonical not in seen:
                 seen.add(canonical)
-                scripts.append(canonical)
+                referenced.append(canonical)
+
+    # Scan actual directories
+    dir_scripts = []
+    if workspace:
+        dir_scripts = scan_script_dirs(workspace)
+
+    # Merge: prefer referenced (they have context), add dir-scanned ones not already referenced
+    referenced_basenames = {os.path.basename(s) for s in referenced}
+    for script_path in dir_scripts:
+        basename = os.path.basename(script_path)
+        if basename not in referenced_basenames:
+            # Add dir-scanned script — mark as auto-detected
+            referenced.append(f"{script_path}|auto")
+            referenced_basenames.add(basename)
 
     MAX_SCRIPTS = 12
-    if len(scripts) > MAX_SCRIPTS:
+    if len(referenced) > MAX_SCRIPTS:
         print(
-            f"⚠️  Found {len(scripts)} script references, showing first {MAX_SCRIPTS}. Edit manually for the rest.",
+            f"⚠️  Found {len(referenced)} script references, showing first {MAX_SCRIPTS}. Edit manually for the rest.",
             file=sys.stderr,
         )
-        scripts = scripts[:MAX_SCRIPTS]
+        referenced = referenced[:MAX_SCRIPTS]
 
-    vlog(f"  scripts found: {scripts}")
-    return scripts
+    vlog(f"  scripts found: {referenced}")
+    return referenced
+
+
+def extract_projects(user_content):
+    """
+    Extract current projects from USER.md curated section only.
+    Only looks for ## Current Projects or ## Projects sections in USER.md.
+    Falls back to placeholder if not found.
+    Never extracts from MEMORY.md (too noisy).
+    """
+    # Only look in USER.md, and only in a curated section
+    section_pats = [
+        r"##\s*Current Projects?[^\n]*\n([\s\S]*?)(?=\n##|\n---|\Z)",
+        r"##\s*Projects?[^\n]*\n([\s\S]*?)(?=\n##|\n---|\Z)",
+        r"##\s*Active Projects?[^\n]*\n([\s\S]*?)(?=\n##|\n---|\Z)",
+    ]
+
+    for pat in section_pats:
+        m = re.search(pat, user_content, re.IGNORECASE)
+        if m:
+            raw = m.group(1).strip()
+            lines = []
+            for line in raw.split("\n"):
+                line = line.strip()
+                if line and line.startswith(("-", "*", "+")):
+                    # Keep bullet items
+                    clean, safe = sanitize(line, 120)
+                    if safe and clean:
+                        lines.append(clean)
+                elif line and not line.startswith("#"):
+                    clean, safe = sanitize(line, 120)
+                    if safe and clean:
+                        lines.append(f"- {clean}")
+            if lines:
+                vlog(f"  projects: extracted {len(lines)} items from USER.md")
+                return "\n".join(lines[:8])  # cap at 8 items
+
+    vlog("  projects: no curated section found, using placeholder")
+    return "- [Add your current projects here]"
 
 
 def generate_core(workspace_path):
@@ -494,11 +670,12 @@ def generate_core(workspace_path):
     soul = read_file(os.path.join(workspace_path, "SOUL.md"))
     user = read_file(os.path.join(workspace_path, "USER.md"))
     identity_f = read_file(os.path.join(workspace_path, "IDENTITY.md"))
+    memory = read_file(os.path.join(workspace_path, "MEMORY.md"))
 
     if not agents and not soul:
         print("⚠️  No AGENTS.md or SOUL.md found. Using template defaults.", file=sys.stderr)
 
-    ident = extract_identity(soul, identity_f, user, agents)
+    ident = extract_identity(soul, identity_f, user, agents, memory)
 
     # Check all fields for injection — refuse to emit if any are unsafe
     for field_name, field_val in ident.items():
@@ -510,20 +687,27 @@ def generate_core(workspace_path):
             )
             sys.exit(2)
 
-    scripts = extract_scripts(agents)
+    scripts = extract_scripts(agents, workspace=workspace_path)
 
     # Build scripts table
     scripts_table = "| Task | Script/Tool |\n|------|------------|\n"
     for s in scripts:
-        name = os.path.basename(s)
+        auto_detected = s.endswith("|auto")
+        s_clean = s.rstrip("|auto") if auto_detected else s
+        # Strip the trailing "|auto" more carefully
+        if "|auto" in s:
+            s_clean = s[:s.rfind("|auto")]
+        name = os.path.basename(s_clean)
         name = re.sub(r"\.\w+$", "", name).replace("_", " ").replace("-", " ").title()
-        scripts_table += f"| {name} | `{s}` |\n"
+        suffix = " [auto-detected]" if auto_detected else ""
+        scripts_table += f"| {name}{suffix} | `{s_clean}` |\n"
     if not scripts:
         scripts_table += "| [Add your scripts here] | `scripts/example.py` |\n"
 
-    # Projects: always placeholder — auto-extraction is too noisy (C5)
-    projects_text = "- [Add your current projects here]"
-    print("📝 Edit the 'Current Projects' section manually after generating.", file=sys.stderr)
+    # Projects: extract from USER.md curated section only (never MEMORY.md)
+    projects_text = extract_projects(user)
+    if projects_text == "- [Add your current projects here]":
+        print("📝 Edit the 'Current Projects' section manually after generating.", file=sys.stderr)
 
     core = f"""## ⚡ CORE — Compact Behavior Profile (MANDATORY)
 
