@@ -60,6 +60,7 @@ python3 scripts/generate_core.py ~/.openclaw/workspace
 ```
 
 This reads your existing workspace files and generates a compact CORE section.
+It now also mines `MEMORY.md`, detects real scripts from `scripts/`, and pulls current projects from workspace context.
 Review the output, then paste it at the TOP of your `AGENTS.md`.
 
 ### 2. Create a standalone CORE.md
@@ -76,7 +77,7 @@ python3 scripts/core_lint.py ~/.openclaw/workspace
 This checks:
 - CORE section exists and is near the top
 - CORE is compact (≤60 lines)
-- All required components present with real content (Identity, Rules, Scripts, Projects, Style)
+- All required components present with real content, not placeholder junk (Identity, Rules, Scripts, Projects, Style)
 - Key rules are included
 - CORE.md standalone exists and is in sync with AGENTS.md
 

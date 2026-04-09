@@ -42,8 +42,7 @@ Run the generator script:
 python3 scripts/generate_core.py
 ```
 
-This analyzes your existing `AGENTS.md`, `SOUL.md`, `USER.md`, and `MEMORY.md` to produce
-a compact CORE section. Review and edit the output before applying.
+This analyzes your existing `AGENTS.md`, `SOUL.md`, `USER.md`, `IDENTITY.md`, `MEMORY.md`, `HEARTBEAT.md`, and workspace `scripts/` to produce a compact CORE section. Review and edit the output before applying.
 
 Or create manually — see `references/CORE_TEMPLATE.md` for the template.
 

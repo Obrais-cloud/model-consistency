@@ -80,11 +80,22 @@ def extract_section(core_text, header_pattern):
     if not m:
         return ""
     start = m.end()
-    # Find next ### or ## header
     end_m = re.search(r"^###?\s+\S", core_text[start:], re.MULTILINE)
     if end_m:
         return core_text[start:start + end_m.start()]
     return core_text[start:]
+
+
+PLACEHOLDER_PATTERN = re.compile(
+    r"\[(?:ADD|YOUR|AGENT|USER|HANDLE|ID|LANGUAGE|TIMEZONE|PROJECT|TASK|SCRIPT)[^\]]*\]",
+    re.IGNORECASE,
+)
+
+
+def has_real_content(text):
+    """Reject obvious placeholders and empty sections."""
+    stripped = text.strip()
+    return bool(stripped) and not PLACEHOLDER_PATTERN.search(stripped)
 
 
 def diff_core_vs_standalone(agents_core_text, core_md_text):
@@ -180,11 +191,11 @@ def check_core_structure(workspace_path):
     identity_text = extract_section(core_text, r"^###?\s*Identity")
     has_name = bool(re.search(r"\*\*Name:\*\*\s*\S", identity_text))
     has_user = bool(re.search(r"\*\*User:\*\*\s*\S", identity_text))
-    if identity_text.strip() and has_name and has_user:
+    if identity_text.strip() and has_name and has_user and has_real_content(identity_text):
         results.append(("Has Identity section (with name + user)", True, ""))
     elif identity_text.strip():
         results.append(("Has Identity section (with name + user)", False,
-                       "Identity section exists but missing Name or User line"))
+                       "Identity section exists but is missing real Name/User content"))
     else:
         results.append(("Has Identity section (with name + user)", False,
                        "Add Identity section to CORE with Name and User"))
@@ -192,7 +203,7 @@ def check_core_structure(workspace_path):
     # 5: Rules section with ≥5 numbered items
     rules_text = extract_section(core_text, r"^###?\s*(?:\d+\s+)?Rules")
     rule_count = count_numbered_items(rules_text)
-    if rule_count >= 5:
+    if rule_count >= 5 and has_real_content(rules_text):
         results.append(("Has Rules section (≥5 numbered rules)", True, f"{rule_count} rules"))
     elif rules_text.strip():
         results.append(("Has Rules section (≥5 numbered rules)", False,
@@ -204,11 +215,11 @@ def check_core_structure(workspace_path):
     # 6: Scripts table with ≥1 data row
     scripts_text = extract_section(core_text, r"^###?\s*(?:Key\s+)?Scripts")
     data_rows = count_table_data_rows(scripts_text)
-    if data_rows >= 1:
+    if data_rows >= 1 and has_real_content(scripts_text):
         results.append(("Has Scripts table (≥1 data row)", True, f"{data_rows} scripts"))
     elif scripts_text.strip():
         results.append(("Has Scripts table (≥1 data row)", False,
-                       "Scripts section exists but has no data rows"))
+                       "Scripts section exists but has no real data rows"))
     else:
         results.append(("Has Scripts table (≥1 data row)", False,
                        "Add Key Scripts table to CORE"))
@@ -216,11 +227,11 @@ def check_core_structure(workspace_path):
     # 7: Projects with ≥1 bullet
     projects_text = extract_section(core_text, r"^###?\s*Current\s*Projects")
     project_bullets = count_bullets(projects_text)
-    if project_bullets >= 1:
+    if project_bullets >= 1 and has_real_content(projects_text):
         results.append(("Has Current Projects (≥1 bullet)", True, f"{project_bullets} projects"))
     elif projects_text.strip():
         results.append(("Has Current Projects (≥1 bullet)", False,
-                       "Projects section exists but has no bullet items"))
+                       "Projects section exists but has no real bullet items"))
     else:
         results.append(("Has Current Projects (≥1 bullet)", False,
                        "Add Current Projects section to CORE"))
@@ -228,7 +239,7 @@ def check_core_structure(workspace_path):
     # 8: Response Style with ≥1 bullet
     style_text = extract_section(core_text, r"^###?\s*Response\s*Style")
     style_bullets = count_bullets(style_text)
-    if style_bullets >= 1:
+    if style_bullets >= 1 and has_real_content(style_text):
         results.append(("Has Response Style (≥1 bullet)", True, f"{style_bullets} style rules"))
     elif style_text.strip():
         results.append(("Has Response Style (≥1 bullet)", False,
